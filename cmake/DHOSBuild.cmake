@@ -1,7 +1,7 @@
 function(_dhos_add_target target kind)
     set(options PIC STRIP)
     set(one_value_args OUTPUT_NAME LINKER_SCRIPT)
-    set(multi_value_args SOURCES INCLUDE_DIRECTORIES PUBLIC_INCLUDE_DIRECTORIES LINK_LIBRARIES PUBLIC_LINK_LIBRARIES COMPILE_OPTIONS LINK_OPTIONS)
+    set(multi_value_args SOURCES MODULE_SOURCES INCLUDE_DIRECTORIES PUBLIC_INCLUDE_DIRECTORIES LINK_LIBRARIES PUBLIC_LINK_LIBRARIES COMPILE_OPTIONS LINK_OPTIONS)
     cmake_parse_arguments(PARSE_ARGV 2 DHOS "${options}" "${one_value_args}" "${multi_value_args}")
 
     if(DHOS_UNPARSED_ARGUMENTS)
@@ -36,6 +36,12 @@ function(_dhos_add_target target kind)
         set(_compile_flags ${CXX_COMPILER_FLAGS} -ffreestanding -fno-stack-protector)
     else()
         message(FATAL_ERROR "Unsupported DHOS target kind: ${kind}")
+    endif()
+
+    if(DHOS_MODULE_SOURCES)
+        target_sources(${target} PUBLIC FILE_SET cxx_modules TYPE CXX_MODULES FILES
+            ${DHOS_MODULE_SOURCES}
+        )
     endif()
 
     list(APPEND _compile_flags -mabi=sysv -mno-80387 -mno-mmx -mno-3dnow -mno-sse -mno-sse2 -mno-red-zone)
