@@ -4,6 +4,7 @@ import CommonLib;
 import KatlineAPI;
 import :Runtime;
 import :Scheduler;
+import :HandleManager;
 import :SyscallKernelContract;
 
 namespace Katline::Syscalls {
@@ -31,10 +32,32 @@ template<> struct Spec<SyscallNumber::IPCSend> {
 				return Result<void>::Ok();
 			}
 
-			// TODO: Should probably validate the handles before actually send
-			// ing the IPC message. Since there's currently no use of handles,
-			// there's no way to way to do this.
+			auto *recipient { sched.process_by_endpoint(endpoint) };
+			if (!recipient)
+				return Result<void>::Err(ErrorsV::InvalidArgument {});
+			auto &handles { Arch::HandleManager::the() };
+			Handle copied[4] {};
+			for (usize i {}; i < 4; ++i) {
+				if (msg.handles[i].is_invalid())
+					continue;
+				copied[i] = handles.duplicate_memory_for(
+				    thread->process, msg.handles[i], recipient);
+				if (copied[i].is_invalid()) {
+					for (usize j {}; j < i; ++j) {
+						if (!copied[j].is_invalid())
+							handles.close(recipient, copied[j]);
+					}
+					return Result<void>::Err(ErrorsV::InvalidArgument {});
+				}
+				msg.handles[i] = copied[i];
+			}
 			auto const status { sched.send_ipc_message(endpoint, msg) };
+			if (status != Arch::IPCSendStatus::Ok) {
+				for (auto handle : copied) {
+					if (!handle.is_invalid())
+						handles.close(recipient, handle);
+				}
+			}
 			if (status == Arch::IPCSendStatus::InvalidEndpoint)
 				return Result<void>::Err(ErrorsV::InvalidArgument {});
 			if (status == Arch::IPCSendStatus::QueueFull)

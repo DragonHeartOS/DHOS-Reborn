@@ -21,6 +21,8 @@ export {
 		    -> Katline::Handle;
 		auto duplicate(Process *owner, Katline::Handle handle)
 		    -> Katline::Handle;
+		auto duplicate_memory_for(Process *owner, Katline::Handle handle,
+		    Process *recipient) -> Katline::Handle;
 		auto close(Process *owner, Katline::Handle handle) -> bool;
 		auto release_owned_handles(Process *owner) -> void;
 
@@ -175,6 +177,25 @@ auto HandleManager::duplicate(Process *owner, Katline::Handle handle)
 	        .object = entry->object,
 	        .owner = owner,
 	    });
+	return { id };
+}
+
+auto HandleManager::duplicate_memory_for(
+    Process *owner, Katline::Handle handle, Process *recipient) -> Katline::Handle
+{
+	if (!owner || !recipient)
+		return {};
+	Sync::ScopedIrqSpinLock guard { m_lock };
+	auto const *entry { find_entry(owner, handle) };
+	if (!entry || entry->kind != HandleKind::MemoryObject)
+		return {};
+	auto const id { m_next_handle_id++ };
+	if (id == 0)
+		return {};
+	auto const object { entry->object };
+	retain_object(HandleKind::MemoryObject, object);
+	m_entries.insert_or_replace(id,
+	    { .kind = HandleKind::MemoryObject, .object = object, .owner = recipient });
 	return { id };
 }
 
