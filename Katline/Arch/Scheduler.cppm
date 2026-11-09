@@ -437,8 +437,7 @@ void Scheduler::schedule()
 
 		prev = cpu->current_thread;
 		if (prev && prev->tstate == ThreadState::Running
-		    && prev != cpu->idle_thread
-		    && prev->process != k_process) {
+		    && prev != cpu->idle_thread && prev->process != k_process) {
 			prev->tstate = ThreadState::Ready;
 			cpu->handoff_thread = prev;
 			enqueue_ready(*cpu, prev);
@@ -588,8 +587,7 @@ void Scheduler::on_timer_interrupt(
 
 		prev = cpu->current_thread;
 		if (prev && prev->tstate == ThreadState::Running
-		    && prev != cpu->idle_thread
-		    && prev->process != k_process) {
+		    && prev != cpu->idle_thread && prev->process != k_process) {
 			prev->tstate = ThreadState::Ready;
 			cpu->handoff_thread = prev;
 			enqueue_ready(*cpu, prev);
@@ -778,8 +776,8 @@ auto Scheduler::process_by_endpoint(u64 endpoint) -> Process *
 
 auto Scheduler::local_lapic_id() const -> u32 { return current_lapic_id(); }
 
-auto Scheduler::watch_process_exit(Process *observer, u64 endpoint, bool enabled)
-    -> bool
+auto Scheduler::watch_process_exit(
+    Process *observer, u64 endpoint, bool enabled) -> bool
 {
 	Sync::ScopedIrqSpinLock guard { m_global_lock };
 	if (!observer)
@@ -804,7 +802,7 @@ auto Scheduler::watch_process_exit(Process *observer, u64 endpoint, bool enabled
 			continue;
 		if (observer->exit_watches.size() >= 256
 		    || observer->exit_watches.reserve(observer->exit_watches.size() + 1)
-		           .is_err())
+		        .is_err())
 			return false;
 		observer->exit_watches.push(process);
 		return true;

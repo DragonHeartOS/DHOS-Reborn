@@ -135,6 +135,12 @@ export {
 		GetFramebufferMemoryObjectById = 4,
 		GrantIOPortRange = 5,
 		GetPageSize = 6,
+		WatchProcessExit = 7,
+		UnwatchProcessExit = 8,
+	};
+
+	enum class KernelNotificationType : u64 {
+		ProcessExited = 0x10000,
 	};
 
 	}

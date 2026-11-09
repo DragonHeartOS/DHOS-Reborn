@@ -7,6 +7,11 @@ export {
 
 	namespace Katline::IPC {
 
+	enum class ReceiveFlag : u64 {
+		MessagesOnly = 1,
+		NotificationsOnly = 2,
+	};
+
 	struct Message {
 		u64 id;
 		u64 sender;

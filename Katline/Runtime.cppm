@@ -610,6 +610,23 @@ auto kernel_handle_ipc_message(IPC::Message const &message) -> bool
 	    static_cast<int>(message.sender), message.cookie);
 	Debug::drain_logs();
 	switch (type) {
+	case KernelMessageType::WatchProcessExit:
+	case KernelMessageType::UnwatchProcessExit: {
+		auto &scheduler { Arch::Scheduler::the() };
+		auto *observer { scheduler.process_by_endpoint(message.sender) };
+		auto const success {
+			scheduler.watch_process_exit(observer, message.args[0],
+			    type == KernelMessageType::WatchProcessExit),
+		};
+		auto const reply {
+			IPC::make_reply(message, type, success ? 0 : 1).build(),
+		};
+		if (send_kernel_ipc_reply(message.sender, reply))
+			return true;
+		if (success && type == KernelMessageType::WatchProcessExit)
+			scheduler.watch_process_exit(observer, message.args[0], false);
+		return false;
+	}
 	case KernelMessageType::GetBootInfo: {
 		auto *sender_process { boot_info_sender(message.sender) };
 		if (!sender_process) {
