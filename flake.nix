@@ -44,6 +44,8 @@
             gnumake
             nasm
             python3
+            dosfstools
+            mtools
             xorriso
             llvm.clang-unwrapped
             llvm.bintools
@@ -91,6 +93,8 @@
                 codespell
 
                 xorriso
+                dosfstools
+                mtools
                 gnumake
                 nasm
                 qemu
