@@ -49,6 +49,7 @@ export {
 		ProcessState state { ProcessState::Running };
 		CapabilityFlags capabilities {};
 		CL::ArrayList<Thread *> threads {};
+		CL::ArrayList<Process *> exit_watches {};
 		CL::ArrayList<MemoryMapping> mappings {};
 		CL::MpscQueue<IPC::Message, 256> ipc_message_queue {};
 		u64 endpoint_id {};

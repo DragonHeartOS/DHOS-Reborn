@@ -271,6 +271,8 @@ void CPUContext::save_current()
 [[gnu::naked]] void CPUContext::switch_to(
     CPUContext * /* prev */, CPUContext * /* next */)
 {
+	// Cooperative entry can resume a timer-preempted user context, whose
+	// caller-saved registers are still live.
 	asm volatile("testq %rsi, %rsi\n\t"
 	             "jz 2f\n\t"
 	             "testq %rdi, %rdi\n\t"
@@ -330,6 +332,15 @@ void CPUContext::save_current()
 	             "pushq 0x88(%rsi)\n\t"
 	             "pushq 0x90(%rsi)\n\t"
 	             "pushq 0x80(%rsi)\n\t"
+	             "movq 0x00(%rsi), %rax\n\t"
+	             "movq 0x10(%rsi), %rcx\n\t"
+	             "movq 0x18(%rsi), %rdx\n\t"
+	             "movq 0x28(%rsi), %rdi\n\t"
+	             "movq 0x40(%rsi), %r8\n\t"
+	             "movq 0x48(%rsi), %r9\n\t"
+	             "movq 0x50(%rsi), %r10\n\t"
+	             "movq 0x58(%rsi), %r11\n\t"
+	             "movq 0x20(%rsi), %rsi\n\t"
 	             "iretq\n\t"
 
 	             "1:\n\t"

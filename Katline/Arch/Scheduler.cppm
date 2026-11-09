@@ -57,6 +57,10 @@ export {
 		void unblock(Thread *thread);
 		[[noreturn]] void thread_exit();
 		auto process_by_endpoint(u64 endpoint) -> Process *;
+		auto watch_process_exit(Process *observer, u64 endpoint, bool enabled)
+		    -> bool;
+		auto take_process_exit_notification(Process *observer)
+		    -> CL::Option<IPC::Message>;
 		auto send_ipc_message(u64 endpoint, IPC::Message &message)
 		    -> IPCSendStatus;
 
@@ -395,10 +399,13 @@ auto Scheduler::make_user_thread(Process *process, uptr function_ptr,
 
 auto Scheduler::start_thread(Thread *thread) -> bool
 {
-	if (!thread || thread->tstate != ThreadState::Created)
-		return false;
-
-	thread->tstate = ThreadState::Ready;
+	{
+		Sync::ScopedIrqSpinLock guard { m_global_lock };
+		if (!thread || thread->tstate != ThreadState::Created
+		    || thread->process->state == ProcessState::Dead)
+			return false;
+		thread->tstate = ThreadState::Ready;
+	}
 
 	auto *cpu { find_cpu_state(thread->home_lapic_id) };
 	if (!cpu || !cpu->online)
@@ -727,8 +734,19 @@ void Scheduler::unblock(Thread *thread)
 		    static_cast<int>(current->tid.id),
 		    static_cast<int>(current->tstate), current->entry_point);
 		Debug::drain_logs();
-		current->tstate = ThreadState::Dead;
 		Sync::ScopedIrqSpinLock global_guard { m_global_lock };
+		current->tstate = ThreadState::Dead;
+		auto *process { current->process };
+		bool alive {};
+		for (usize i {}; i < process->threads.size(); ++i) {
+			auto *thread { process->threads[i] };
+			if (thread->tstate != ThreadState::Dead) {
+				alive = true;
+				break;
+			}
+		}
+		if (!alive && process != k_process)
+			process->state = ProcessState::Dead;
 		m_zombies.push(current);
 	}
 	schedule();
@@ -759,6 +777,59 @@ auto Scheduler::process_by_endpoint(u64 endpoint) -> Process *
 }
 
 auto Scheduler::local_lapic_id() const -> u32 { return current_lapic_id(); }
+
+auto Scheduler::watch_process_exit(Process *observer, u64 endpoint, bool enabled)
+    -> bool
+{
+	Sync::ScopedIrqSpinLock guard { m_global_lock };
+	if (!observer)
+		return false;
+	for (usize i {}; i < observer->exit_watches.size(); ++i) {
+		if (observer->exit_watches[i]->endpoint_id != endpoint)
+			continue;
+		if (!enabled) {
+			observer->exit_watches[i]
+			    = observer->exit_watches[observer->exit_watches.size() - 1];
+			observer->exit_watches.pop();
+		}
+		return true;
+	}
+	if (!enabled)
+		return true;
+	auto processes { m_processes.iter() };
+	while (auto entry { processes.next() }) {
+		auto *process { *entry };
+		if (process->endpoint_id != endpoint || process == observer
+		    || process == k_process)
+			continue;
+		if (observer->exit_watches.size() >= 256
+		    || observer->exit_watches.reserve(observer->exit_watches.size() + 1)
+		           .is_err())
+			return false;
+		observer->exit_watches.push(process);
+		return true;
+	}
+	return false;
+}
+
+auto Scheduler::take_process_exit_notification(Process *observer)
+    -> CL::Option<IPC::Message>
+{
+	Sync::ScopedIrqSpinLock guard { m_global_lock };
+	for (usize i {}; i < observer->exit_watches.size(); ++i) {
+		auto *process { observer->exit_watches[i] };
+		if (process->state != ProcessState::Dead)
+			continue;
+		IPC::Message message {};
+		message.type = static_cast<u64>(KernelNotificationType::ProcessExited);
+		message.args[0] = process->endpoint_id;
+		observer->exit_watches[i]
+		    = observer->exit_watches[observer->exit_watches.size() - 1];
+		observer->exit_watches.pop();
+		return message;
+	}
+	return {};
+}
 
 auto Scheduler::find_cpu_state(u32 lapic_id) -> CPUState *
 {
