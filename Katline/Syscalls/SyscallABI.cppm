@@ -51,6 +51,9 @@ extern "C" [[gnu::naked]] auto syscall_entry() -> void
 	             "testq %rsp, %rsp\n\t"
 	             "jz 1f\n\t"
 	             "andq $-16, %rsp\n\t"
+	             // A yielding syscall must not restore another thread's per-CPU stack slot.
+	             "pushq %gs:8\n\t"
+	             "subq $8, %rsp\n\t"
 
 	             "pushq %rbx\n\t"
 	             "pushq %rbp\n\t"
@@ -78,7 +81,8 @@ extern "C" [[gnu::naked]] auto syscall_entry() -> void
 	             "popq %rbp\n\t"
 	             "popq %rbx\n\t"
 
-	             "movq %gs:8, %rsp\n\t"
+	             "addq $8, %rsp\n\t"
+	             "movq (%rsp), %rsp\n\t"
 	             "swapgs\n\t"
 	             "sysretq\n\t"
 	             "1:\n\t"

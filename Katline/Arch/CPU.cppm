@@ -301,8 +301,6 @@ void CPUContext::save_current()
 	             "movw %ax, %es\n\t"
 	             "movw 0xb0(%rsi), %ax\n\t"
 	             "movw %ax, %fs\n\t"
-	             "movw 0xb8(%rsi), %ax\n\t"
-	             "movw %ax, %gs\n\t"
 
 	             "movq 0x08(%rsi), %rbx\n\t"
 	             "movq 0x30(%rsi), %rbp\n\t"

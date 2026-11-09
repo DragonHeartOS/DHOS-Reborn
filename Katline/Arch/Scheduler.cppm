@@ -421,8 +421,6 @@ void Scheduler::schedule()
 
 	Thread *prev {};
 	Thread *next {};
-	Thread *skipped[16] {};
-	usize skipped_count {};
 
 	{
 		Sync::ScopedIrqSpinLock guard { cpu->queue_lock };
@@ -433,29 +431,13 @@ void Scheduler::schedule()
 		prev = cpu->current_thread;
 		if (prev && prev->tstate == ThreadState::Running
 		    && prev != cpu->idle_thread
-		    && prev->context.cs == user_code_selector) {
+		    && prev->process != k_process) {
 			prev->tstate = ThreadState::Ready;
 			cpu->handoff_thread = prev;
 			enqueue_ready(*cpu, prev);
 		}
 
-		for (;;) {
-			auto *candidate { dequeue_ready(*cpu) };
-			if (!candidate)
-				break;
-			if (candidate->context.cs == user_code_selector) {
-				next = candidate;
-				break;
-			}
-			if (skipped_count < sizeof(skipped) / sizeof(skipped[0]))
-				skipped[skipped_count++] = candidate;
-		}
-
-		for (usize i {}; i < skipped_count; ++i)
-			enqueue_ready(*cpu, skipped[i]);
-
-		if (!next && skipped_count > 0)
-			next = skipped[0];
+		next = dequeue_ready(*cpu);
 	}
 
 	if (!next)
@@ -463,29 +445,15 @@ void Scheduler::schedule()
 
 	{
 		Sync::ScopedIrqSpinLock guard { cpu->queue_lock };
-		if (!next) {
-			for (;;) {
-				auto *candidate { dequeue_ready(*cpu) };
-				if (!candidate)
-					break;
-				if (candidate->context.cs == user_code_selector) {
-					next = candidate;
-					break;
-				}
-				if (skipped_count < sizeof(skipped) / sizeof(skipped[0]))
-					skipped[skipped_count++] = candidate;
-			}
-
-			for (usize i {}; i < skipped_count; ++i)
-				enqueue_ready(*cpu, skipped[i]);
-
-			if (!next && skipped_count > 0)
-				next = skipped[0];
-		}
+		if (!next)
+			next = dequeue_ready(*cpu);
 		if (!next)
 			next = cpu->idle_thread;
 
 		if (cpu->current_thread == next) {
+			next->tstate = ThreadState::Running;
+			next->slice_remaining = m_default_slice_ticks;
+			cpu->handoff_thread = nullptr;
 			cpu->in_schedule = false;
 			return;
 		}
@@ -517,6 +485,8 @@ void Scheduler::schedule()
 	    next->kernel_stack_base + next->kernel_stack_size);
 	if (next->context.cs == user_code_selector)
 		prepare_gs_for_user_entry();
+	else
+		prepare_gs_for_kernel_entry();
 	CPUContext::switch_to(prev ? &prev->context : nullptr, &next->context);
 }
 
@@ -602,8 +572,6 @@ void Scheduler::on_timer_interrupt(
 
 	Thread *prev {};
 	Thread *next {};
-	Thread *skipped[16] {};
-	usize skipped_count {};
 
 	{
 		Sync::ScopedIrqSpinLock guard { cpu->queue_lock };
@@ -614,29 +582,13 @@ void Scheduler::on_timer_interrupt(
 		prev = cpu->current_thread;
 		if (prev && prev->tstate == ThreadState::Running
 		    && prev != cpu->idle_thread
-		    && prev->context.cs == user_code_selector) {
+		    && prev->process != k_process) {
 			prev->tstate = ThreadState::Ready;
 			cpu->handoff_thread = prev;
 			enqueue_ready(*cpu, prev);
 		}
 
-		for (;;) {
-			auto *candidate { dequeue_ready(*cpu) };
-			if (!candidate)
-				break;
-			if (candidate->context.cs == user_code_selector) {
-				next = candidate;
-				break;
-			}
-			if (skipped_count < sizeof(skipped) / sizeof(skipped[0]))
-				skipped[skipped_count++] = candidate;
-		}
-
-		for (usize i {}; i < skipped_count; ++i)
-			enqueue_ready(*cpu, skipped[i]);
-
-		if (!next && skipped_count > 0)
-			next = skipped[0];
+		next = dequeue_ready(*cpu);
 
 		if (!next)
 			next = prev;
@@ -695,6 +647,8 @@ void Scheduler::on_timer_interrupt(
 	    next->kernel_stack_base + next->kernel_stack_size);
 	if (next->context.cs == user_code_selector)
 		prepare_gs_for_user_entry();
+	else
+		prepare_gs_for_kernel_entry();
 
 	regs->rax = next->context.rax;
 	regs->rbx = next->context.rbx;
