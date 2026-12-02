@@ -825,6 +825,7 @@ void boot_cpu(u32 lapic_id, u32 processor_id, u64 extra, u64 tsc_freq)
 	    Arch::k_process, stack_start, 65536ull);
 
 	asm volatile("sti");
+	Arch::Scheduler::the().yield();
 	for (;;)
 		asm volatile("hlt");
 }

@@ -10,6 +10,17 @@ export {
 	auto irq_save_disable() -> u64;
 	auto irq_restore(u64 flags) -> void;
 
+	class ScopedIrqDisable {
+	public:
+		ScopedIrqDisable() : m_flags { irq_save_disable() } { }
+		ScopedIrqDisable(ScopedIrqDisable const &) = delete;
+		auto operator=(ScopedIrqDisable const &) -> ScopedIrqDisable & = delete;
+		~ScopedIrqDisable() { irq_restore(m_flags); }
+
+	private:
+		u64 m_flags {};
+	};
+
 	class ScopedIrqSpinLock {
 	public:
 		explicit ScopedIrqSpinLock(SpinLock &lock);

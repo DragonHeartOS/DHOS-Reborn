@@ -89,6 +89,7 @@ export {
 		u64 m_pid_counter {};
 		CL::Atomic<u64> m_endpoint_counter { 1 };
 		u64 m_tid_counter {};
+		usize m_next_cpu {};
 		u32 m_default_slice_ticks { 1024 };
 
 		auto local_lapic_id() const -> u32;
@@ -192,23 +193,23 @@ void Scheduler::init_current_cpu()
 	if (!cpu)
 		return;
 
-	{
-		Sync::ScopedIrqSpinLock guard { cpu->queue_lock };
-		cpu->online = true;
-	}
-
 	if (!cpu->idle_thread) {
 		auto *idle {
 			make_thread(k_process, reinterpret_cast<uptr>(+[]() {
 			    for (;;) {
 				    asm volatile("sti");
 				    asm volatile("hlt");
+				    Scheduler::the().yield();
 			    }
 			}),
 			    false),
 		};
 		if (idle)
 			cpu->idle_thread = idle;
+	}
+	{
+		Sync::ScopedIrqSpinLock guard { m_global_lock };
+		cpu->online = cpu->idle_thread != nullptr;
 	}
 
 	Debug::print_formatted(
@@ -399,19 +400,25 @@ auto Scheduler::make_user_thread(Process *process, uptr function_ptr,
 
 auto Scheduler::start_thread(Thread *thread) -> bool
 {
+	CPUState *cpu {};
 	{
 		Sync::ScopedIrqSpinLock guard { m_global_lock };
 		if (!thread || thread->tstate != ThreadState::Created
 		    || thread->process->state == ProcessState::Dead)
 			return false;
+		for (usize i {}; i < m_cpus.size(); ++i) {
+			auto index { (m_next_cpu + i) % m_cpus.size() };
+			if (m_cpus[index] && m_cpus[index]->online) {
+				cpu = m_cpus[index];
+				m_next_cpu = (index + 1) % m_cpus.size();
+				break;
+			}
+		}
+		if (!cpu)
+			return false;
+		thread->home_lapic_id = cpu->lapic_id;
 		thread->tstate = ThreadState::Ready;
 	}
-
-	auto *cpu { find_cpu_state(thread->home_lapic_id) };
-	if (!cpu || !cpu->online)
-		cpu = current_cpu_state();
-	if (!cpu)
-		return false;
 
 	Sync::ScopedIrqSpinLock guard { cpu->queue_lock };
 	enqueue_ready(*cpu, thread);
@@ -420,6 +427,7 @@ auto Scheduler::start_thread(Thread *thread) -> bool
 
 void Scheduler::schedule()
 {
+	Sync::ScopedIrqDisable irq_guard {};
 	auto *cpu { current_cpu_state() };
 	if (!cpu)
 		return;
@@ -604,18 +612,20 @@ void Scheduler::on_timer_interrupt(
 			next->last_lapic_id = cpu->lapic_id;
 			auto const prev_tid = cpu->current_thread->tid;
 			cpu->current_thread = next;
-			Debug::print_formatted(
-			    "[Scheduler] irq switch cpu=%d prev_pid=%d prev_tid=%d "
-			    "next_pid=%d next_tid=%d next_cs=0x%x prev_thread=0x%x\n",
-			    static_cast<int>(cpu->lapic_id),
-			    prev && prev->process ? static_cast<int>(prev->process->pid.id)
-			                          : -1,
-			    prev ? static_cast<int>(prev->tid.id) : -1,
-			    next && next->process ? static_cast<int>(next->process->pid.id)
-			                          : -1,
-			    next ? static_cast<int>(next->tid.id) : -1,
-			    next ? static_cast<unsigned>(next->context.cs) : 0u, prev_tid);
-			Debug::drain_logs();
+			if (prev != next) {
+				Debug::print_formatted(
+				    "[Scheduler] irq switch cpu=%d prev_pid=%d prev_tid=%d "
+				    "next_pid=%d next_tid=%d next_cs=0x%x prev_thread=0x%x\n",
+				    static_cast<int>(cpu->lapic_id),
+				    prev && prev->process ? static_cast<int>(prev->process->pid.id)
+				                          : -1,
+				    prev ? static_cast<int>(prev->tid.id) : -1,
+				    next && next->process ? static_cast<int>(next->process->pid.id)
+				                          : -1,
+				    next ? static_cast<int>(next->tid.id) : -1,
+				    next ? static_cast<unsigned>(next->context.cs) : 0u, prev_tid);
+				Debug::drain_logs();
+			}
 		}
 
 		cpu->in_schedule = false;
@@ -998,8 +1008,7 @@ void Scheduler::clear_handoff_if_current(CPUState &cpu)
 		return;
 
 	Sync::ScopedIrqSpinLock guard { cpu.queue_lock };
-	if (cpu.handoff_thread == current)
-		cpu.handoff_thread = nullptr;
+	cpu.handoff_thread = nullptr;
 }
 
 [[noreturn]] void thread_entry_trampoline()
