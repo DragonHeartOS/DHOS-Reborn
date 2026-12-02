@@ -1,7 +1,7 @@
 export module Katline:SyscallDispatch;
 
 import CommonLib;
-import KatlineAPI;
+import LibKatline;
 import :Sync;
 
 import :SyscallKernelContract;

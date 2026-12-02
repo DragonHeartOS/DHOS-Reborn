@@ -5,7 +5,7 @@ module;
 export module Katline:SyscallKernelContract;
 
 import CommonLib;
-import KatlineAPI;
+import LibKatline;
 import :Paging;
 import :HandleManager;
 import :Scheduler;

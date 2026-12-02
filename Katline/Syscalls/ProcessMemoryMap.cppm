@@ -2,7 +2,7 @@ export module Katline:SyscallProcessMemoryMap;
 
 import CommonLib;
 import :Debug;
-import KatlineAPI;
+import LibKatline;
 import :HandleManager;
 import :MemoryObject;
 import :Scheduler;

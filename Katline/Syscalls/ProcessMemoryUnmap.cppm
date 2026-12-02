@@ -1,7 +1,7 @@
 export module Katline:SyscallProcessMemoryUnmap;
 
 import CommonLib;
-import KatlineAPI;
+import LibKatline;
 import :HandleManager;
 import :Scheduler;
 import :SyscallKernelContract;

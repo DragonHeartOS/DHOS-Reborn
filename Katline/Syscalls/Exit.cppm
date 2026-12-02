@@ -3,7 +3,7 @@ export module Katline:SyscallExit;
 import CommonLib;
 import :Debug;
 import :Scheduler;
-import KatlineAPI;
+import LibKatline;
 import :SyscallKernelContract;
 
 export {

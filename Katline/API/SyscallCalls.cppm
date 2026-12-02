@@ -1,4 +1,4 @@
-export module KatlineAPI:SyscallCalls;
+export module LibKatline:SyscallCalls;
 
 import CommonLib;
 import :Types;

@@ -1,7 +1,7 @@
 export module Katline:HandleManager;
 
 import CommonLib;
-import KatlineAPI;
+import LibKatline;
 import :MemoryObject;
 import :Thread;
 import :Sync;

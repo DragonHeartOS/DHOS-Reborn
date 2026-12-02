@@ -1,7 +1,7 @@
 export module Katline:SyscallProcessGrantCapabilities;
 
 import CommonLib;
-import KatlineAPI;
+import LibKatline;
 import :HandleManager;
 import :Scheduler;
 import :SyscallKernelContract;

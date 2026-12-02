@@ -5,7 +5,7 @@ module;
 export module Katline:LimineStart;
 
 import CommonLib;
-import KatlineAPI;
+import LibKatline;
 import :Runtime;
 
 static auto limine_type_to_katline_type(uint64_t type)

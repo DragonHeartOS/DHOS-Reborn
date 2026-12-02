@@ -15,6 +15,11 @@ if [ ! -f "boot.tar" ] ; then
     exit 1
 fi
 
+if [ ! -f "initramfs.img" ] ; then
+    echo 'Initramfs not built. Please build the Initramfs target.'
+    exit 1
+fi
+
 if ! command -v xorriso &>/dev/null; then
     echo 'Xorisso not found. Please install.'
     exit 1
@@ -26,7 +31,7 @@ echo 'Building limine-install'
 make -C ../limine
 
 mkdir -p iso_root
-cp -v Katline/Katline boot.tar ../limine.conf ../limine/limine-bios.sys ../limine/limine-bios-cd.bin ../limine/limine-uefi-cd.bin iso_root/
+cp -v Katline/Katline boot.tar initramfs.img ../limine.conf ../limine/limine-bios.sys ../limine/limine-bios-cd.bin ../limine/limine-uefi-cd.bin iso_root/
 mkdir -p iso_root/EFI/BOOT
 cp -v ../limine/BOOTX64.EFI iso_root/EFI/BOOT/BOOTX64.EFI
 

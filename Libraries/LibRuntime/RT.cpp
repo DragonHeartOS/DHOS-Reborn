@@ -1,7 +1,7 @@
 #include <string.h>
 
 import CommonLib;
-import KatlineAPI;
+import LibKatline;
 
 extern "C" [[gnu::weak]]
 int main(int argc, char const **argv, char const **envp);

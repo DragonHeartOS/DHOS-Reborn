@@ -16,6 +16,11 @@ if [ ! -f "boot.tar" ]; then
     exit 1
 fi
 
+if [ ! -f "initramfs.img" ]; then
+    echo 'Initramfs not built. Please build the Initramfs target.'
+    exit 1
+fi
+
 OS="$(uname -s)"
 IMAGE="_disk_image"
 MOUNT_DIR="img_mount"
@@ -41,7 +46,7 @@ make -C ../limine
 
 echo 'Creating disk image'
 rm -f "$IMAGE"
-dd if=/dev/zero bs=1m count=64 of="$IMAGE"
+dd if=/dev/zero bs=1m count=256 of="$IMAGE"
 
 mkdir -p "$MOUNT_DIR"
 
@@ -100,6 +105,7 @@ sudo mkdir -p "$MOUNT_DIR/EFI/BOOT"
 
 sudo cp -v Katline/Katline "$MOUNT_DIR/"
 sudo cp -v boot.tar "$MOUNT_DIR/boot.tar"
+sudo cp -v initramfs.img "$MOUNT_DIR/initramfs.img"
 sudo cp -v ../limine.conf "$MOUNT_DIR/limine.conf"
 
 if [ -f ../limine/limine-bios.sys ]; then

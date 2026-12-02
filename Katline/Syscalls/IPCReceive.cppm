@@ -1,7 +1,7 @@
 export module Katline:SyscallIPCReceive;
 
 import CommonLib;
-import KatlineAPI;
+import LibKatline;
 import :Scheduler;
 import :SyscallKernelContract;
 

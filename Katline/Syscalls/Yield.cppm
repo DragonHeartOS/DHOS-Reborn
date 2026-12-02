@@ -2,7 +2,7 @@ export module Katline:SyscallYield;
 
 import CommonLib;
 import :Scheduler;
-import KatlineAPI;
+import LibKatline;
 import :SyscallKernelContract;
 
 export {

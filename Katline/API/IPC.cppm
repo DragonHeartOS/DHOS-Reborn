@@ -1,4 +1,4 @@
-export module KatlineAPI:IPC;
+export module LibKatline:IPC;
 
 import CommonLib;
 import :Types;

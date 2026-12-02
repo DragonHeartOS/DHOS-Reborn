@@ -1,7 +1,7 @@
 export module Katline:SyscallMemoryUnmap;
 
 import CommonLib;
-import KatlineAPI;
+import LibKatline;
 import :Scheduler;
 import :SyscallMemoryMapHelpers;
 

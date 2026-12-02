@@ -10,7 +10,7 @@ set(COMMON_COMPILER_FLAGS ${WARNING_FLAGS})
 set(CXX_COMPILER_FLAGS ${COMMON_COMPILER_FLAGS} -fno-exceptions -fno-rtti)
 set(COMMONLIB_BUILD_KERNEL_VARIANT ON)
 set(COMMONLIB_KERNEL_STUB_INCLUDE_DIR "${CMAKE_CURRENT_LIST_DIR}/cxxstubs/include")
-set(COMMONLIB_KERNEL_CXX_FLAGS -DKERNEL -ffreestanding -fno-stack-protector -fno-pic -fno-omit-frame-pointer -mabi=sysv -mno-80387 -mno-mmx -mno-3dnow -mno-sse -mno-sse2 -mno-red-zone -mcmodel=kernel)
+set(COMMONLIB_KERNEL_CXX_FLAGS -DKERNEL -DCOMMONLIB_NO_LONG_DOUBLE -ffreestanding -fno-stack-protector -fno-pic -fno-omit-frame-pointer -mabi=sysv -mno-80387 -mno-mmx -mno-3dnow -mno-sse -mno-sse2 -mno-red-zone -mcmodel=kernel)
 set(COMMONLIB_PLATFORM none CACHE STRING "" FORCE)
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -45,19 +45,20 @@ target_compile_options(CommonLib PRIVATE
 add_subdirectory(Katline/API)
 add_subdirectory(Libraries)
 add_subdirectory(Services)
+add_subdirectory(Initramfs)
 add_subdirectory(Katline)
 
 add_custom_target(image
     COMMAND "${CMAKE_SOURCE_DIR}/Util/BuildDiskImage.sh"
     WORKING_DIRECTORY "${CMAKE_BINARY_DIR}"
-    DEPENDS ${KERNEL_TARGET} BootImage
+    DEPENDS ${KERNEL_TARGET} BootImage Initramfs
     USES_TERMINAL
 )
 
 add_custom_target(cdrom
     COMMAND "${CMAKE_SOURCE_DIR}/Util/BuildCDROMImage.sh"
     WORKING_DIRECTORY "${CMAKE_BINARY_DIR}"
-    DEPENDS ${KERNEL_TARGET} BootImage
+    DEPENDS ${KERNEL_TARGET} BootImage Initramfs
     USES_TERMINAL
 )
 

@@ -755,11 +755,14 @@ void Scheduler::unblock(Thread *thread)
 auto Scheduler::send_ipc_message(u64 endpoint, IPC::Message &message)
     -> IPCSendStatus
 {
-	auto *process_opt { process_by_endpoint(endpoint) };
-	if (!process_opt)
+	Sync::ScopedIrqSpinLock guard { m_global_lock };
+	auto const recipient { m_processes.iter().find_if([&](auto *process) {
+		return process->endpoint_id == endpoint && process->state != ProcessState::Dead;
+	}) };
+	if (!recipient)
 		return IPCSendStatus::InvalidEndpoint;
 
-	return process_opt->ipc_message_queue.try_push(message)
+	return (*recipient)->ipc_message_queue.try_push(message)
 	    ? IPCSendStatus::Ok
 	    : IPCSendStatus::QueueFull;
 }

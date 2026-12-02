@@ -1,7 +1,7 @@
 ﻿#include <new>
 
 import CommonLib;
-import KatlineAPI;
+import LibKatline;
 
 namespace {
 
@@ -74,9 +74,12 @@ static auto release_block(void *ptr) -> void
 	if (header->magic != k_allocation_magic)
 		return;
 
-	Katline::Syscalls::sys_memory_unmap(header->mapping, header->mapping_size);
-	Katline::Syscalls::sys_handle_close(header->memory_object);
+	auto const mapping { header->mapping };
+	auto const size { header->mapping_size };
+	auto const memory { header->memory_object };
 	header->magic = 0;
+	Katline::Syscalls::sys_memory_unmap(mapping, size);
+	Katline::Syscalls::sys_handle_close(memory);
 }
 
 } // namespace

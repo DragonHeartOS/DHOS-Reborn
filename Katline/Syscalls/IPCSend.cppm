@@ -1,7 +1,7 @@
 export module Katline:SyscallIPCSend;
 
 import CommonLib;
-import KatlineAPI;
+import LibKatline;
 import :Runtime;
 import :Scheduler;
 import :HandleManager;

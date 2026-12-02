@@ -4,7 +4,7 @@ import CommonLib;
 import :Debug;
 import :HandleManager;
 import :Scheduler;
-import KatlineAPI;
+import LibKatline;
 import :SyscallKernelContract;
 
 namespace Katline::Syscalls {

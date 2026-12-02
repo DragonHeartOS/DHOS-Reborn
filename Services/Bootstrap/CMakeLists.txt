@@ -6,7 +6,7 @@ dhos_add_executable(Bootstrap
     SOURCES ${BOOTSTRAP_SOURCES}
     PIC
     INCLUDE_DIRECTORIES "${CMAKE_SOURCE_DIR}/cxxstubs/include"
-    LINK_LIBRARIES CommonLib KatlineAPI KatlineAPIStatic
+    LINK_LIBRARIES CommonLib LibKatline LibKatlineStatic
     LINKER_SCRIPT "${CMAKE_CURRENT_SOURCE_DIR}/linker.ld"
 )
 

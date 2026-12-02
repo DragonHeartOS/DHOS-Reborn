@@ -1,26 +1,22 @@
 #include <new>
 #include <string.h>
+#include "../ServiceProtocol.hpp"
 
 import CommonLib;
-import KatlineAPI;
+import LibKatline;
 
 namespace {
 
 static constexpr u64 k_boot_cookie_base { 0x42554f5453544152ull };
 static constexpr u64 k_bootstrap_endpoint { 1 };
 static constexpr u64 k_loader_boot_endpoint { 2 };
-static constexpr u64 k_loader_stack_size { 0x4000 };
+static constexpr u64 k_loader_stack_size { 0x20000 };
 static constexpr u64 k_loader_stack_top { 0x00007fffffffe000ull };
 static constexpr u64 k_bootstrap_endpoint_mailbox { 0x00000000fff00000ull };
 static constexpr u64 k_boot_archive_base { 0x0000000100000000ull };
 static constexpr char k_boot_archive_name[] { "boot.tar" };
 static constexpr char k_loader_name[] { "Loader.exe" };
 static constexpr char k_order_file_name[] { "load-order.txt" };
-
-enum class BootLoaderMessageType : u64 {
-	Ready = 0x100,
-	LoadExecutable = 0x101,
-};
 
 namespace ELF {
 
@@ -79,6 +75,58 @@ struct TextLineView {
 	u64 next_offset {};
 };
 
+enum class ServiceRole : u8 { Ordinary, Namespace, FileSystem };
+
+struct BootService {
+	CL::StringView executable {};
+	ServiceRole role {};
+	CL::StringView mount {};
+};
+
+auto service_field(CL::StringView const line, usize &offset) -> CL::StringView
+{
+	while (offset < line.size()
+	    && (line.data()[offset] == ' ' || line.data()[offset] == '\t'))
+		++offset;
+	auto const start { offset };
+	while (offset < line.size() && line.data()[offset] != ' '
+	    && line.data()[offset] != '\t')
+		++offset;
+	return { line.data() + start, offset - start };
+}
+
+auto parse_boot_service(TextLineView const &line, BootService &service) -> bool
+{
+	CL::StringView const text { line.data, line.size };
+	usize offset {};
+	service.executable = service_field(text, offset);
+	auto const role { service_field(text, offset) };
+	service.mount = service_field(text, offset);
+	if (service.executable.is_empty()
+	    || !service_field(text, offset).is_empty())
+		return false;
+
+	if (role.is_empty())
+		return service.mount.is_empty();
+	if (role == CL::StringView { "namespace" }) {
+		service.role = ServiceRole::Namespace;
+		return service.mount.is_empty();
+	}
+	if (role != CL::StringView { "filesystem" } || service.mount.size() < 2
+	    || service.mount.size() > 512
+	    || service.mount.data()[service.mount.size() - 1] != ':')
+		return false;
+
+	for (usize i {}; i + 1 < service.mount.size(); ++i) {
+		auto const c { service.mount.data()[i] };
+		if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+		        || (c >= '0' && c <= '9') || c == '_' || c == '-' || c == '.'))
+			return false;
+	}
+	service.role = ServiceRole::FileSystem;
+	return true;
+}
+
 static auto next_cookie() -> u64
 {
 	static u64 cookie { k_boot_cookie_base };
@@ -108,7 +156,6 @@ static auto send_message(u64 endpoint, Katline::IPC::Message const &message)
 		if (!res.unwrap_err()
 		        .template is<Katline::Syscalls::ErrorsV::QueueFull>())
 			return false;
-		Katline::Syscalls::sys_yield();
 	}
 }
 
@@ -308,17 +355,6 @@ static auto next_text_line(
 	return true;
 }
 
-static auto elf_segment_flags(ELF::ProgramHeader const &header)
-    -> Katline::MemoryMapFlags
-{
-	Katline::MemoryMapFlags flags {};
-	if ((header.p_flags & ELF::PF_W) != 0)
-		flags |= Katline::MemoryMapFlag::Writable;
-	if ((header.p_flags & ELF::PF_X) == 0)
-		flags |= Katline::MemoryMapFlag::NoExecute;
-	return flags;
-}
-
 static auto page_flags_for_loaded_image(
     ELF::ProgramHeader const *program_headers, u16 phnum, u64 page_base,
     u64 page_size, Katline::MemoryMapFlags *flags_out) -> bool
@@ -326,6 +362,7 @@ static auto page_flags_for_loaded_image(
 	Katline::MemoryMapFlags flags {};
 	auto const page_end { page_base + page_size };
 	bool overlaps {};
+	bool executable {};
 
 	for (u16 i {}; i < phnum; ++i) {
 		auto const &segment { program_headers[i] };
@@ -338,9 +375,13 @@ static auto page_flags_for_loaded_image(
 			continue;
 
 		overlaps = true;
-		flags |= elf_segment_flags(segment);
+		if ((segment.p_flags & ELF::PF_W) != 0)
+			flags |= Katline::MemoryMapFlag::Writable;
+		executable |= (segment.p_flags & ELF::PF_X) != 0;
 	}
 
+	if (!executable)
+		flags |= Katline::MemoryMapFlag::NoExecute;
 	if (flags_out)
 		*flags_out = flags;
 	return overlaps;
@@ -537,6 +578,26 @@ static auto receive_message() -> Katline::IPC::Message
 		auto const res { Katline::Syscalls::sys_ipc_receive(&message, 0) };
 		if (res.is_ok())
 			return message;
+
+		Katline::Syscalls::sys_yield();
+	}
+}
+
+auto control(u64 endpoint, Service::Message type, u64 arg0, u64 arg1 = 0)
+    -> u64
+{
+	auto const request { Katline::IPC::make_request(type)
+		.cookie(next_cookie()).arg<0>(arg0).arg<1>(arg1).build() };
+	if (!send_message(endpoint, request))
+		fatal(16);
+	for (;;) {
+		auto const reply { receive_message() };
+		if (reply.sender != endpoint || reply.cookie != request.cookie
+		    || reply.type != static_cast<u64>(type))
+			continue;
+		if (reply.status)
+			fatal(16);
+		return reply.args[0];
 	}
 }
 
@@ -640,9 +701,11 @@ extern "C" [[noreturn]] auto _start() -> void
 	auto const loader_process { loader_process_res.get_ok_unsafe() };
 	debug_point(0xB002, loader_process.id);
 
-	// Needs all capabilities since it may load device drivers and other very
-	// important processes.
-	auto const loader_caps { Katline::ProcessCapabilityFlags::all() };
+	auto const loader_caps { Katline::ProcessCapabilityFlags {
+		Katline::ProcessCapability::ManageProcesses,
+		Katline::ProcessCapability::ManageCaps,
+		Katline::ProcessCapability::BootInfo,
+	} };
 	if (auto const grant_res {
 	        Katline::Syscalls::sys_process_grant_capabilities(
 	            loader_process, loader_caps),
@@ -700,34 +763,33 @@ extern "C" [[noreturn]] auto _start() -> void
 	for (;;) {
 		auto const message { receive_message() };
 		if (message.sender != k_loader_boot_endpoint
-		    || static_cast<BootLoaderMessageType>(message.type)
-		        != BootLoaderMessageType::Ready) {
+		    || message.type != static_cast<u64>(Service::Message::LoaderReady)) {
 			continue;
 		}
 		break;
 	}
 
-	auto const service_caps {
-		Katline::ProcessCapabilityFlags {
-		    Katline::ProcessCapability::ManageCaps,
-		    Katline::ProcessCapability::BootInfo,
-		    Katline::ProcessCapability::MapMMIO,
-		    Katline::ProcessCapability::ManageProcesses,
-		},
-	};
 	auto const *order_text {
 		reinterpret_cast<char const *>(order_file.data),
 	};
 	auto order_offset { loader_order_entry.next_offset };
+	u64 virtualfs_endpoint {};
+	u64 process_manager {};
 	for (;;) {
-		TextLineView entry_name {};
-		if (!next_text_line(
-		        order_text, order_file.size, order_offset, &entry_name))
+		TextLineView line {};
+		if (!next_text_line(order_text, order_file.size, order_offset, &line))
 			break;
-		order_offset = entry_name.next_offset;
+		order_offset = line.next_offset;
+		BootService service {};
+		if (!parse_boot_service(line, service))
+			fatal(12);
+		if ((service.role == ServiceRole::Namespace && virtualfs_endpoint)
+		    || (service.role == ServiceRole::FileSystem && !virtualfs_endpoint))
+			fatal(12);
+
 		auto const executable {
 			find_tar_file(boot_archive, boot_archive_module.size,
-			    entry_name.data, entry_name.size),
+			    service.executable.data(), service.executable.size()),
 		};
 		if (!executable.found)
 			fatal(12);
@@ -736,27 +798,79 @@ extern "C" [[noreturn]] auto _start() -> void
 			k_boot_archive_base
 			    + static_cast<u64>(executable.data - boot_archive),
 		};
+		u64 const mount_address {
+			service.mount.is_empty() ? 0
+			                         : k_boot_archive_base
+			        + static_cast<u64>(
+			            reinterpret_cast<u8 const *>(service.mount.data())
+			            - boot_archive),
+		};
+		Katline::ProcessCapabilityFlags service_caps {};
+		if (service.mount == CL::StringView { "initrd:" })
+			service_caps |= Katline::ProcessCapability::BootInfo;
 		auto const request {
-			Katline::IPC::make_request(BootLoaderMessageType::LoadExecutable)
+			Katline::IPC::make_request(Service::Message::LoadBootExecutable)
 			    .cookie(next_cookie())
 			    .arg<0>(executable_address)
 			    .arg<1>(executable.size)
 			    .arg<2>(service_caps.raw())
+			    .arg<3>(virtualfs_endpoint)
+			    .arg<4>(mount_address)
+			    .arg<5>(service.mount.size())
 			    .build(),
 		};
 		if (!send_message(k_loader_boot_endpoint, request))
 			fatal(13);
 
+		u64 child_endpoint {};
+		u64 ready_endpoint {};
+		u64 ready_status {};
 		for (;;) {
 			auto const reply { receive_message() };
+			if (reply.type == static_cast<u64>(Service::Message::Ready)) {
+				ready_endpoint = reply.sender;
+				ready_status = reply.status;
+				continue;
+			}
 			if (reply.sender != k_loader_boot_endpoint
 			    || reply.cookie != request.cookie)
 				continue;
 			if (reply.status != 0)
 				fatal(14);
+			child_endpoint = reply.args[0];
+			if (service.role == ServiceRole::Namespace)
+				virtualfs_endpoint = reply.args[0];
+			if (service.executable == CL::StringView { "ProcessManager.exe" })
+				process_manager = child_endpoint;
 			break;
 		}
+		bool const filesystem_service { service.role != ServiceRole::Ordinary };
+		if (filesystem_service && ready_endpoint != child_endpoint) {
+			for (;;) {
+				auto const ready { receive_message() };
+				if (ready.sender == child_endpoint
+				    && ready.type == static_cast<u64>(Service::Message::Ready)) {
+					ready_status = ready.status;
+					break;
+				}
+			}
+		}
+		if (filesystem_service && ready_status != 0) {
+			debug_point(0xB00F, ready_status);
+			fatal(15);
+		}
 	}
+	if (!virtualfs_endpoint || !process_manager)
+		fatal(16);
+	control(k_loader_boot_endpoint, Service::Message::SetProcessManager,
+	    process_manager, virtualfs_endpoint);
+	auto const init {
+		control(k_loader_boot_endpoint, Service::Message::LoadInit, 0),
+	};
+	if (!init)
+		fatal(16);
+	control(process_manager, Service::Message::AuthorizeInit, init);
+	control(k_loader_boot_endpoint, Service::Message::ActivateInit, init);
 
 	Katline::Syscalls::sys_memory_unmap(
 	    boot_archive_map, boot_archive_module.size);

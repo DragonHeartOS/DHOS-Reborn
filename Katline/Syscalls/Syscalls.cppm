@@ -8,4 +8,4 @@ export import :SyscallDispatch;
 #import <Katline/API/SyscallList.def>
 #undef X
 
-export import KatlineAPI;
+export import LibKatline;

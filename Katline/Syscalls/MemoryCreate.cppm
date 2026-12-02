@@ -1,7 +1,7 @@
 export module Katline:SyscallMemoryCreate;
 
 import CommonLib;
-import KatlineAPI;
+import LibKatline;
 import :HandleManager;
 import :MemoryObject;
 import :Scheduler;

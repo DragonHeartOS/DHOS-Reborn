@@ -5,7 +5,9 @@ import CommonLib;
 export {
 	namespace Katline::Arch {
 
-	inline constexpr usize k_page_size { 4096 };
+	using namespace Literals;
+
+	inline constexpr usize k_page_size { 4_kib };
 	inline constexpr usize k_page_mask { k_page_size - 1 };
 	inline constexpr uptr k_user_space_limit { 0x0000800000000000ull };
 

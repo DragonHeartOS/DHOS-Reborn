@@ -3,7 +3,7 @@ module;
 export module Katline:Runtime;
 
 import CommonLib;
-import KatlineAPI;
+import LibKatline;
 import :Thread;
 import :Logo;
 import :SerialController;

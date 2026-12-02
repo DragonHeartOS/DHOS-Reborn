@@ -73,7 +73,7 @@ set(KATLINE_MODULE_SOURCES
 list(FILTER KATLINE_MODULE_SOURCES EXCLUDE REGEX "/API/")
 
 set(KERNEL_LINK_FLAGS "-T ${CMAKE_SOURCE_DIR}/Katline/linker.ld -nostdlib -zmax-page-size=0x1000 -static")
-set(KERNEL_CXX_FLAGS -DKERNEL -ffreestanding -fno-stack-protector -fno-pic -fno-omit-frame-pointer -mabi=sysv -mno-80387 -mno-mmx -mno-3dnow -mno-sse -mno-sse2 -mno-red-zone -mcmodel=kernel)
+set(KERNEL_CXX_FLAGS -DKERNEL -DCOMMONLIB_NO_LONG_DOUBLE -ffreestanding -fno-stack-protector -fno-pic -fno-omit-frame-pointer -mabi=sysv -mno-80387 -mno-mmx -mno-3dnow -mno-sse -mno-sse2 -mno-red-zone -mcmodel=kernel)
 
 add_library(${KERNEL_TARGET}_core OBJECT ${SOURCES})
 target_sources(${KERNEL_TARGET}_core
@@ -81,7 +81,7 @@ target_sources(${KERNEL_TARGET}_core
         FILE_SET cxx_modules TYPE CXX_MODULES FILES
             ${KATLINE_MODULE_SOURCES}
 )
-target_link_libraries(${KERNEL_TARGET}_core PRIVATE CommonLibKernel KatlineAPI)
+target_link_libraries(${KERNEL_TARGET}_core PRIVATE CommonLibKernel LibKatline)
 target_include_directories(${KERNEL_TARGET}_core PUBLIC .)
 target_include_directories(${KERNEL_TARGET}_core PRIVATE
     "${COMMONLIB_KERNEL_STUB_INCLUDE_DIR}")
@@ -95,7 +95,7 @@ add_executable(${KERNEL_TARGET}_seed
     $<TARGET_OBJECTS:${KERNEL_TARGET}_core>
     $<TARGET_OBJECTS:CommonLibKernel>
 )
-target_link_libraries(${KERNEL_TARGET}_seed PRIVATE CommonLibKernel KatlineAPI)
+target_link_libraries(${KERNEL_TARGET}_seed PRIVATE CommonLibKernel LibKatline)
 target_include_directories(${KERNEL_TARGET}_seed PUBLIC .)
 set_property(TARGET ${KERNEL_TARGET}_seed PROPERTY OUTPUT_NAME Katline.seed)
 set_property(TARGET ${KERNEL_TARGET}_seed PROPERTY LINK_FLAGS "${KERNEL_LINK_FLAGS}")
@@ -117,7 +117,7 @@ add_executable(${KERNEL_TARGET}
     $<TARGET_OBJECTS:${KERNEL_TARGET}_core>
     $<TARGET_OBJECTS:CommonLibKernel>
 )
-target_link_libraries(${KERNEL_TARGET} PRIVATE CommonLibKernel KatlineAPI)
+target_link_libraries(${KERNEL_TARGET} PRIVATE CommonLibKernel LibKatline)
 target_include_directories(${KERNEL_TARGET} PUBLIC .)
 set_property(TARGET ${KERNEL_TARGET} PROPERTY OUTPUT_NAME Katline)
 set_property(TARGET ${KERNEL_TARGET} PROPERTY LINK_FLAGS "${KERNEL_LINK_FLAGS}")

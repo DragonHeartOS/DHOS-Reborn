@@ -1,4 +1,4 @@
-export module KatlineAPI:Types;
+export module LibKatline:Types;
 
 import CommonLib;
 

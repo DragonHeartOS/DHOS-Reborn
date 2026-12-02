@@ -3,7 +3,7 @@ export module Katline:SyscallHandleDuplicate;
 import CommonLib;
 import :HandleManager;
 import :Scheduler;
-import KatlineAPI;
+import LibKatline;
 import :SyscallKernelContract;
 
 namespace Katline::Syscalls {

@@ -1,19 +1,22 @@
 #include <string.h>
+#include "../ServiceProtocol.hpp"
 
 import CommonLib;
-import KatlineAPI;
+import LibKatline;
+import LibFileSystem;
 
 namespace {
 
 static constexpr u64 k_boot_cookie_base { 0x42554f5453544152ull };
 static constexpr u64 k_bootstrap_endpoint_mailbox { 0x00000000fff00000ull };
-static constexpr u64 k_user_stack_size { 0x4000 };
+static constexpr u64 k_user_stack_size { 0x10000 };
 static constexpr u64 k_user_stack_top { 0x00007fffffffe000ull };
+u64 g_loader_endpoint {};
 
-enum class BootLoaderMessageType : u64 {
-	Ready = 0x100,
-	LoadExecutable = 0x101,
-};
+u64 g_process_manager {};
+u64 g_virtualfs {};
+u64 g_init {};
+bool g_active {};
 
 namespace ELF {
 
@@ -77,7 +80,6 @@ static auto send_message(u64 endpoint, Katline::IPC::Message const &message)
 		if (!res.unwrap_err()
 		        .template is<Katline::Syscalls::ErrorsV::QueueFull>())
 			return false;
-		Katline::Syscalls::sys_yield();
 	}
 }
 
@@ -154,17 +156,6 @@ static auto map_memory_object(Katline::Handle handle, u64 offset, u64 size,
 	return reinterpret_cast<T *>(*res);
 }
 
-static auto elf_segment_flags(ELF::ProgramHeader const &header)
-    -> Katline::MemoryMapFlags
-{
-	Katline::MemoryMapFlags flags {};
-	if ((header.p_flags & ELF::PF_W) != 0)
-		flags |= Katline::MemoryMapFlag::Writable;
-	if ((header.p_flags & ELF::PF_X) == 0)
-		flags |= Katline::MemoryMapFlag::NoExecute;
-	return flags;
-}
-
 static auto page_flags_for_loaded_image(
     ELF::ProgramHeader const *program_headers, u16 phnum, u64 page_base,
     u64 page_size, Katline::MemoryMapFlags *flags_out) -> bool
@@ -172,6 +163,7 @@ static auto page_flags_for_loaded_image(
 	Katline::MemoryMapFlags flags {};
 	auto const page_end { page_base + page_size };
 	bool overlaps {};
+	bool executable {};
 
 	for (u16 i {}; i < phnum; ++i) {
 		auto const &segment { program_headers[i] };
@@ -181,16 +173,22 @@ static auto page_flags_for_loaded_image(
 		if (page_base >= segment_end || page_end <= segment.p_vaddr)
 			continue;
 		overlaps = true;
-		flags |= elf_segment_flags(segment);
+		if ((segment.p_flags & ELF::PF_W) != 0)
+			flags |= Katline::MemoryMapFlag::Writable;
+		executable |= (segment.p_flags & ELF::PF_X) != 0;
 	}
 
+	if (!executable)
+		flags |= Katline::MemoryMapFlag::NoExecute;
 	if (flags_out)
 		*flags_out = flags;
 	return overlaps;
 }
 
 static auto load_elf_into_new_process(void const *image, u64 image_size,
-    u64 page_size, Katline::ProcessCapabilityFlags capabilities) -> u64
+    u64 page_size, Katline::ProcessCapabilityFlags capabilities,
+    u64 virtualfs_endpoint, CL::StringView mount, u64 *endpoint_out,
+    u64 supervisor) -> u64
 {
 	if (!image || image_size < sizeof(ELF::Header) || page_size == 0)
 		return 1;
@@ -349,31 +347,97 @@ static auto load_elf_into_new_process(void const *image, u64 image_size,
 	}
 	Katline::Syscalls::sys_handle_close(stack_handle);
 
+	auto startup_mapping { FS::allocate() };
+	if (!startup_mapping.packet) {
+		startup_mapping.close();
+		return 16;
+	}
+	*reinterpret_cast<FS::Startup *>(startup_mapping.packet)
+	    = { bootstrap_endpoint(), virtualfs_endpoint, g_loader_endpoint,
+		    g_process_manager, supervisor };
+	Katline::ProcessMemoryMapOptions startup_options {
+		.process = process,
+		.memory_object = startup_mapping.handle,
+		.offset = 0,
+		.size = sizeof(FS::Startup),
+		.flags = Katline::MemoryMapFlags { Katline::MemoryMapFlag::NoExecute },
+		.addr = reinterpret_cast<void *>(FS::k_startup_address),
+	};
+	auto const startup_status { raw_process_memory_map(&startup_options) };
+	startup_mapping.close();
+	if (startup_status < 0)
+		return 16;
+
+	u64 info_size { 512 };
+	alignas(Katline::ProcessInfo) u8 info_storage[512] {};
+	auto *info { reinterpret_cast<Katline::ProcessInfo *>(info_storage) };
+	if (Katline::Syscalls::sys_get_process_info(process, info, &info_size)
+	        .is_err())
+		return 17;
+	*endpoint_out = info->endpoint_id;
+	if (!mount.is_empty()) {
+		if (!FS::register_backend(virtualfs_endpoint, info->endpoint_id, mount))
+			return 18;
+	}
+
 	auto const thread { raw_thread_create(
 		process, header->e_entry, k_user_stack_top) };
 	if (thread.is_invalid()) {
+		if (!mount.is_empty())
+			FS::unregister_backend(virtualfs_endpoint, *endpoint_out, mount);
 		Katline::Syscalls::sys_handle_close(process);
 		return 14;
 	}
 
 	if (!raw_thread_start(thread)) {
+		if (!mount.is_empty())
+			FS::unregister_backend(virtualfs_endpoint, *endpoint_out, mount);
 		Katline::Syscalls::sys_handle_close(thread);
 		Katline::Syscalls::sys_handle_close(process);
 		return 15;
 	}
 
+	Katline::Syscalls::sys_handle_close(thread);
 	Katline::Syscalls::sys_handle_close(process);
 	return 0;
 }
 
-static auto receive_message() -> Katline::IPC::Message
+auto load_from_initramfs(CL::StringView path, u64 page_size, u64 supervisor,
+    u64 &endpoint) -> u64
 {
-	for (;;) {
-		Katline::IPC::Message message {};
-		auto const res { Katline::Syscalls::sys_ipc_receive(&message, 0) };
-		if (res.is_ok())
-			return message;
+	auto const parsed { FS::parse_path(path) };
+	if (parsed.is_err() || !parsed->absolute
+	    || parsed->prefix != CL::StringView { "initrd" })
+		return 20;
+	FS::Client filesystem { g_virtualfs };
+	FS::FileHandle file {};
+	FS::FileInfo info {};
+	if (filesystem.open(path, FS::OpenMode::Read, file, info).is_err())
+		return 21;
+	u64 status { 22 };
+	if (info.kind == FS::Kind::File && info.size && info.size <= 16 * 1024 * 1024) {
+		auto const memory { Katline::Syscalls::sys_memory_create(info.size) };
+		if (memory.is_ok()) {
+			void *address {};
+			auto const mapping { Katline::Syscalls::sys_memory_map(*memory, 0,
+				info.size, Katline::MemoryMapFlags {
+				    Katline::MemoryMapFlag::Writable,
+				    Katline::MemoryMapFlag::NoExecute }, &address) };
+			if (mapping.is_ok()) {
+				address = reinterpret_cast<void *>(*mapping);
+				usize read {};
+				if (filesystem.read(file,
+				        CL::Span<u8> { reinterpret_cast<u8 *>(address), info.size }, read).is_ok()
+				    && read == info.size)
+					status = load_elf_into_new_process(address, info.size, page_size,
+					    {}, g_virtualfs, {}, &endpoint, supervisor);
+				Katline::Syscalls::sys_memory_unmap(address, info.size);
+			}
+			Katline::Syscalls::sys_handle_close(*memory);
+		}
 	}
+	filesystem.close(file);
+	return status;
 }
 
 } // namespace
@@ -382,6 +446,17 @@ extern "C" auto dhos_main(CL::Span<CL::StringView>,
     CL::HashMap<CL::StringView, CL::StringView>) -> int
 {
 	Katline::Syscalls::sys_debug_u64(0x1002, 1);
+	auto current { Katline::Syscalls::sys_get_process_current() };
+	if (current.is_err())
+		fatal(7);
+	u64 info_size { 512 };
+	alignas(Katline::ProcessInfo) u8 info_storage[512] {};
+	auto *info { reinterpret_cast<Katline::ProcessInfo *>(info_storage) };
+	if (Katline::Syscalls::sys_get_process_info(*current, info, &info_size)
+	        .is_err())
+		fatal(7);
+	g_loader_endpoint = info->endpoint_id;
+	Katline::Syscalls::sys_handle_close(*current);
 	auto const page_size_reply {
 		send_kernel_message(Katline::KernelMessageType::GetPageSize),
 	};
@@ -391,7 +466,7 @@ extern "C" auto dhos_main(CL::Span<CL::StringView>,
 	Katline::Syscalls::sys_debug_u64(0x1002, 2);
 
 	auto const ready_message {
-		Katline::IPC::make_request(BootLoaderMessageType::Ready)
+		Katline::IPC::make_request(Service::Message::LoaderReady)
 		    .cookie(next_cookie())
 		    .build(),
 	};
@@ -402,32 +477,64 @@ extern "C" auto dhos_main(CL::Span<CL::StringView>,
 
 	Katline::Syscalls::sys_debug_u64(0x1002, 4);
 	for (;;) {
-		auto const request { receive_message() };
-		if (static_cast<BootLoaderMessageType>(request.type)
-		    != BootLoaderMessageType::LoadExecutable)
-			continue;
-
-		Katline::Syscalls::sys_debug_u64(0x1002, 0x4000);
-		Katline::Syscalls::sys_debug_u64(0x1002, 0x4001);
-		auto const *image {
-			reinterpret_cast<void const *>(request.args[0]),
-		};
-		auto const child_caps {
-			Katline::ProcessCapabilityFlags(request.args[2]),
-		};
-		auto const status {
-			load_elf_into_new_process(
-			    image, request.args[1], page_size, child_caps),
-		};
-
-		auto const reply {
-			Katline::IPC::make_reply(
-			    request, BootLoaderMessageType::LoadExecutable, status)
-			    .build(),
-		};
-		send_message(request.sender, reply);
-		Katline::Syscalls::sys_debug_u64(0x1002, 0x4002);
+		auto const request { FS::receive() };
+		auto const type { Katline::IPC::type_of<Service::Message>(request) };
+		bool const bootstrap { request.sender == bootstrap_ep && !g_active };
+		u64 child_endpoint {};
+		u64 status { 1 };
+		auto handle { request.handles[0] };
+		if (bootstrap && type == Service::Message::LoadBootExecutable
+		    && !g_process_manager) {
+			status = load_elf_into_new_process(
+			    reinterpret_cast<void const *>(request.args[0]), request.args[1],
+			    page_size, Katline::ProcessCapabilityFlags { request.args[2] },
+			    request.args[3], { reinterpret_cast<char const *>(request.args[4]),
+			        request.args[5] }, &child_endpoint, bootstrap_ep);
+		} else if (bootstrap && type == Service::Message::SetProcessManager
+		    && !g_process_manager && request.args[0] && request.args[1]) {
+			g_process_manager = request.args[0];
+			g_virtualfs = request.args[1];
+			status = 0;
+		} else if (bootstrap && type == Service::Message::LoadInit
+		    && g_process_manager && !g_init) {
+			status = load_from_initramfs(Service::k_init_path, page_size, 0,
+			    child_endpoint);
+			if (!status)
+				g_init = child_endpoint;
+		} else if (bootstrap && type == Service::Message::ActivateInit
+		    && g_init && request.args[0] == g_init) {
+			FS::Packet packet {};
+			packet.offset = g_init;
+			if (FS::call(g_virtualfs, FS::Operation::SetMountManager, packet).is_ok()) {
+				g_active = true;
+				status = FS::send(g_init,
+				    Katline::IPC::make_request(type).build()) ? 0 : 1;
+			}
+		} else if (g_active && request.sender == g_process_manager
+		    && type == Service::Message::LoadService && !handle.is_invalid()) {
+			auto mapping { FS::map(handle) };
+			handle = {};
+			char path[FS::k_path_capacity] {};
+			usize length {};
+			if (mapping.packet) {
+				length = mapping.packet->path_size;
+				if (length <= sizeof(path))
+					memcpy(path, mapping.packet->path, length);
+			}
+			mapping.close();
+			if (length && length <= sizeof(path))
+				status = load_from_initramfs({ path, length }, page_size, g_init,
+				    child_endpoint);
+		}
+		if (!handle.is_invalid())
+			Katline::Syscalls::sys_handle_close(handle);
+		for (usize i { 1 }; i < 4; ++i) {
+			if (!request.handles[i].is_invalid())
+				Katline::Syscalls::sys_handle_close(request.handles[i]);
+		}
+		if (request.sender)
+			FS::send(request.sender, Katline::IPC::make_reply(request, type, status)
+			    .arg<0>(status ? 0 : child_endpoint).build());
 	}
 
-	Katline::Syscalls::sys_debug_u64(0x1002, 5);
 }

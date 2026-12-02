@@ -6,7 +6,7 @@ dhos_add_executable(ProcessManager
     SOURCES ${PROCESS_MANAGER_SOURCES}
     OUTPUT_NAME "ProcessManager.exe"
     INCLUDE_DIRECTORIES "${CMAKE_SOURCE_DIR}/cxxstubs/include"
-    LINK_LIBRARIES LibC CommonLib KatlineAPI KatlineAPIStatic LibRuntime
+    LINK_LIBRARIES LibC CommonLib LibKatline LibKatlineStatic LibRuntime LibFileSystem
     LINKER_SCRIPT "${CMAKE_SOURCE_DIR}/Services/Bootstrap/linker.ld"
     STRIP
 )

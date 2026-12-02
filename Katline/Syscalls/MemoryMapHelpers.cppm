@@ -1,7 +1,7 @@
 export module Katline:SyscallMemoryMapHelpers;
 
 import CommonLib;
-import KatlineAPI;
+import LibKatline;
 import :ArchConstants;
 import :MemoryObject;
 import :Paging;

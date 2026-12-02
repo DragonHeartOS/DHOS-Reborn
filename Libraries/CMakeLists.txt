@@ -1,2 +1,5 @@
 add_subdirectory(LibC)
 add_subdirectory(LibRuntime)
+add_subdirectory(LibFileSystem)
+add_subdirectory(LibBlockDevice)
+add_subdirectory(LibConfig)
